@@ -1,10 +1,7 @@
 # griipbuddy-prisma-backend
 
-E-commerce API for the GriipBuddy **admin panel** (`griipbuddy-admin-new`) and **storefront** (`special-biye`).
+E-commerce API for the GriipBuddy **storefront** and **admin panel** (the `jemon-achi` Next.js app).
 Express · TypeScript · Prisma · PostgreSQL · optional Redis (rate limits + BullMQ jobs).
-
-It serves the same API as `project-server` (same paths, request bodies and response shapes), so both
-frontends work without changes. See [`docs/PLAN.md`](docs/PLAN.md) for the design and where each part came from.
 
 ## Run locally
 

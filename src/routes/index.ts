@@ -41,7 +41,7 @@ router.get("/health", async (_req, res) => {
 });
 
 /**
- * Paths match the admin (griipbuddy-admin-new) and storefront RTK Query endpoints.
+ * Paths match the admin and storefront RTK Query endpoints (jemon-achi).
  * Public: catalog reads, /product (list, ids, slug, variant), /stocks/:product/:variant,
  * POST /order, /order/track-by-sl, /upload/payment-proof, /cms, /review, /faq.
  * Everything else requires a staff token + permission.

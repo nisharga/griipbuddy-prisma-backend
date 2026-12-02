@@ -1,6 +1,6 @@
 /**
  * Permission keys — must match the admin panel's PermissionEnum
- * (griipbuddy-admin-new/src/types/permistion.ts).
+ * (jemon-achi/src/types/admin/permistion.ts).
  */
 export const PERMISSIONS = [
   "order.create",
