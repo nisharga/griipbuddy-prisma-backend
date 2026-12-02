@@ -8,7 +8,7 @@ import { toLocalPhone } from "@/helpers/phoneHelper";
 import { enqueue } from "@/jobs/queue";
 
 /**
- * One-time SMS codes, used by customer login and staff password reset.
+ * One-time SMS codes: customer login, adding a phone to a customer account, staff password reset.
  *
  *   sendCode(phone, purpose, text)  → saves a hashed code and sends it by SMS
  *   useCode(phone, purpose, code)   → checks it (and marks it used) or throws
@@ -16,7 +16,7 @@ import { enqueue } from "@/jobs/queue";
  * A code only works for its purpose, so a login code can't reset a password.
  * Limits: 1 code per minute and 5 per hour per number; 5 wrong tries per code.
  */
-export type OtpPurpose = "login" | "password_reset";
+export type OtpPurpose = "login" | "password_reset" | "phone_verify";
 
 const tooManyRequests = (message: string) => new ApiError(httpStatus.TOO_MANY_REQUESTS, message);
 
@@ -41,11 +41,11 @@ const sameHash = (a: string, b: string): boolean => {
 
 /**
  * The fixed test code (OTP_STATIC_CODE) for this phone, or undefined for a random code.
- * Only for login — password reset always uses a real code.
+ * Not for password reset, which always uses a real code.
  */
 const staticCodeFor = (phone: string, purpose: OtpPurpose): string | undefined => {
   const { staticCode, staticPhones } = config.otp;
-  if (!staticCode || purpose !== "login") return undefined;
+  if (!staticCode || purpose === "password_reset") return undefined;
   if (staticPhones.length === 0) return staticCode;
 
   const allowed = staticPhones.map((number) => toLocalPhone(number));

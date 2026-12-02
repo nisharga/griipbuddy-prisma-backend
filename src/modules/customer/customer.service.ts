@@ -1,8 +1,8 @@
 import { randomBytes } from "crypto";
-import type { Prisma } from "@prisma/client";
+import { Prisma, type User } from "@prisma/client";
 import { APP_NAME } from "@/config";
 import { prisma } from "@/shared/prisma";
-import { forbidden, notFound, unauthorized } from "@/errors/ApiError";
+import { badRequest, conflict, forbidden, notFound, unauthorized } from "@/errors/ApiError";
 import { CUSTOMER_ROLE } from "@/constants/permissions";
 import { assertTokenCurrent, issueTokens, verifyRefreshToken } from "@/helpers/jwtHelpers";
 import { requireLocalPhone, sendCode, useCode } from "@/helpers/otpHelper";
@@ -10,13 +10,17 @@ import { hashPassword } from "@/helpers/passwordHelper";
 import { phoneVariants } from "@/helpers/phoneHelper";
 import { paginate, sortBy } from "@/helpers/queryBuilder";
 import type { IPagination } from "@/interfaces/pagination";
+import { PROVIDER_NAMES, verifySocialToken, type SocialProfile, type SocialProvider } from "./social.helper";
 
 /**
- * Storefront customers: phone number + OTP login (no password), their profile,
+ * Storefront customers: login (phone + OTP, or Google / Facebook), their profile,
  * and their orders (every order placed with their phone number).
  *
- *   1. sendOtp    → a 6-digit code is sent by SMS
- *   2. verifyOtp  → logged in (the account is created on first login)
+ *   Phone:   sendOtp → verifyOtp            (the account is created on first login)
+ *   Social:  socialLogin                    (the account is created on first login, without a phone)
+ *            → sendPhoneOtp → verifyPhone   (adds a verified phone to that account)
+ *
+ * Every login returns the same access / refresh tokens.
  */
 
 /** The customer fields the storefront sees (never the password). */
@@ -28,7 +32,9 @@ const CUSTOMER_FIELDS = {
   gender: true,
   address: true,
   profile_url: true,
+  is_verified_number: true,
   createdAt: true,
+  social_accounts: { select: { provider: true, email: true, createdAt: true } },
 } as const;
 
 // ---------------------------------------------------------------- helpers
@@ -45,6 +51,30 @@ const paymentStatusOf = (order: {
   if (order.manual_payment_info) return "VERIFYING";
   return "UNPAID";
 };
+
+/** Attach orders placed with this phone (e.g. as a guest) to the customer's account. */
+const linkGuestOrders = async (userId: string, phone: string): Promise<void> => {
+  await prisma.order.updateMany({
+    where: { customer_phone: { in: phoneVariants(phone) }, user_id: null },
+    data: { user_id: userId },
+  });
+};
+
+/** The end of every login: checks the account, then → tokens + profile. */
+const finishLogin = async (user: User) => {
+  if (user.role !== CUSTOMER_ROLE) {
+    throw forbidden("This is a staff account. Please use the admin login.");
+  }
+  if (user.status !== "ACTIVE") throw forbidden("Your account is not active. Please contact us.");
+
+  await prisma.user.update({ where: { id: user.id }, data: { last_active: new Date() } });
+  const tokens = issueTokens(user);
+  const profile = await getMe(user.id);
+  return { ...tokens, user: profile };
+};
+
+/** Customers never log in with a password; this random one only fills the required column. */
+const unusablePassword = () => hashPassword(randomBytes(32).toString("hex"));
 
 // ---------------------------------------------------------------- OTP login
 
@@ -82,8 +112,7 @@ const verifyOtp = async (rawPhone: string, code: string) => {
       data: {
         full_name: lastOrder?.customer_name ?? "Customer",
         phone_number: phone,
-        // Customers log in with OTP only; this random password is never used.
-        password: await hashPassword(randomBytes(32).toString("hex")),
+        password: await unusablePassword(),
         role: CUSTOMER_ROLE,
         userType: "CUSTOMER",
         permissions: [],
@@ -92,19 +121,165 @@ const verifyOtp = async (rawPhone: string, code: string) => {
     });
   }
 
-  if (user.status !== "ACTIVE") throw forbidden("Your account is not active. Please contact us.");
-
-  // Link orders placed with this number (e.g. as a guest) to the account.
-  await prisma.order.updateMany({
-    where: { customer_phone: { in: phoneVariants(phone) }, user_id: null },
-    data: { user_id: user.id },
-  });
-  await prisma.user.update({ where: { id: user.id }, data: { last_active: new Date() } });
-
-  const tokens = issueTokens(user);
-  const profile = await getMe(user.id);
-  return { ...tokens, user: profile };
+  await linkGuestOrders(user.id, phone);
+  return finishLogin(user);
 };
+
+// ---------------------------------------------------------------- Google / Facebook login
+
+/** The account linked to this Google / Facebook user (deleted accounts don't count). */
+const findBySocial = async (profile: SocialProfile): Promise<User | null> => {
+  const account = await prisma.socialAccount.findUnique({
+    where: {
+      provider_provider_user_id: { provider: profile.provider, provider_user_id: profile.providerUserId },
+    },
+    include: { user: true },
+  });
+  if (!account) return null;
+
+  // The customer deleted their account: free the link, so they can sign up again.
+  if (account.user.is_deleted) {
+    await prisma.socialAccount.delete({ where: { id: account.id } });
+    return null;
+  }
+  return account.user;
+};
+
+/** A new customer from a Google / Facebook profile. They add a phone later (verifyPhone). */
+const createSocialCustomer = async (profile: SocialProfile): Promise<User> => {
+  try {
+    const user = await prisma.user.create({
+      data: {
+        full_name: profile.name ?? "Member",
+        email: profile.email,
+        profile_url: profile.picture,
+        phone_number: null,
+        password: await unusablePassword(),
+        role: CUSTOMER_ROLE,
+        userType: "CUSTOMER",
+        permissions: [],
+        is_verified_number: false,
+        social_accounts: {
+          create: {
+            provider: profile.provider,
+            provider_user_id: profile.providerUserId,
+            email: profile.email,
+          },
+        },
+      },
+    });
+    return user;
+  } catch (error) {
+    // Two first logins at the same moment (e.g. a double click): use the account the other one made.
+    const isDuplicate = error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002";
+    const existing = isDuplicate ? await findBySocial(profile) : null;
+    if (!existing) throw error;
+    return existing;
+  }
+};
+
+/**
+ * Log in with a Google ID token or a Facebook access token. The first login creates the account.
+ * Accounts are matched by the Google / Facebook user id, never by email: an email typed into
+ * someone's profile must not let another person into it. To join a Google login to a phone
+ * account, log in with the phone and use linkSocial.
+ */
+const socialLogin = async (provider: SocialProvider, token: string) => {
+  const profile = await verifySocialToken(provider, token);
+
+  const existing = await findBySocial(profile);
+  const user = existing ?? (await createSocialCustomer(profile));
+
+  const result = await finishLogin(user);
+  return { ...result, is_new_user: !existing };
+};
+
+/** Add a Google / Facebook login to the logged-in customer's account. */
+const linkSocial = async (customerId: string, provider: SocialProvider, token: string) => {
+  const profile = await verifySocialToken(provider, token);
+  const name = PROVIDER_NAMES[provider];
+
+  const owner = await findBySocial(profile);
+  if (owner && owner.id !== customerId) {
+    throw conflict(`This ${name} account is already used by another profile.`);
+  }
+
+  if (!owner) {
+    const sameProvider = await prisma.socialAccount.findFirst({ where: { user_id: customerId, provider } });
+    if (sameProvider) throw conflict(`You already linked a ${name} account. Remove it first.`);
+
+    await prisma.socialAccount.create({
+      data: {
+        user_id: customerId,
+        provider,
+        provider_user_id: profile.providerUserId,
+        email: profile.email,
+      },
+    });
+  }
+  return getMe(customerId);
+};
+
+/** Remove a Google / Facebook login, as long as the customer can still log in another way. */
+const unlinkSocial = async (customerId: string, provider: SocialProvider) => {
+  const me = await getMe(customerId);
+  const linked = me.social_accounts.find((account) => account.provider === provider);
+  if (!linked) throw notFound(`${PROVIDER_NAMES[provider]} login`);
+
+  const otherLogins = me.social_accounts.length - 1 + (me.phone_verified ? 1 : 0);
+  if (otherLogins === 0) {
+    throw badRequest("Add and verify a phone number first, so you can still log in.");
+  }
+
+  await prisma.socialAccount.deleteMany({ where: { user_id: customerId, provider } });
+  return getMe(customerId);
+};
+
+// ---------------------------------------------------------------- add / change phone
+
+/** 409 when this phone belongs to a different account. */
+const assertPhoneFree = async (phone: string, customerId: string): Promise<void> => {
+  const owner = await prisma.user.findFirst({
+    where: { phone_number: phone, is_deleted: false, NOT: { id: customerId } },
+    select: { id: true },
+  });
+  if (owner) {
+    throw conflict(
+      "This number is already used by another account. Log in with this number, then link Google or Facebook from your profile.",
+      "phone_number"
+    );
+  }
+};
+
+/** Send a code to the phone a logged-in customer wants to add (or change to). */
+const sendPhoneOtp = async (customerId: string, rawPhone: string) => {
+  const phone = requireLocalPhone(rawPhone);
+  await assertPhoneFree(phone, customerId);
+
+  const result = await sendCode(
+    phone,
+    "phone_verify",
+    (code, minutes) =>
+      `${code} is your ${APP_NAME} code to verify this number. It expires in ${minutes} minutes.`
+  );
+  return result;
+};
+
+/** Check the code and save the phone as verified. Returns new tokens (they carry the phone). */
+const verifyPhone = async (customerId: string, rawPhone: string, code: string) => {
+  const phone = requireLocalPhone(rawPhone);
+  await assertPhoneFree(phone, customerId);
+  await useCode(phone, "phone_verify", code);
+
+  const user = await prisma.user.update({
+    where: { id: customerId },
+    data: { phone_number: phone, is_verified_number: true },
+  });
+  await linkGuestOrders(user.id, phone);
+  return finishLogin(user);
+};
+
+// ---------------------------------------------------------------- tokens
 
 /** New tokens from a refresh token (active customers only). */
 const refresh = async (refreshToken: string) => {
@@ -127,10 +302,16 @@ const logout = async (id: string): Promise<void> => {
 
 // ---------------------------------------------------------------- profile
 
-/** The logged-in customer's profile. */
+/**
+ * The logged-in customer's profile. `phone_verified: false` means they signed up with
+ * Google / Facebook and haven't added a phone yet (the site should ask them to).
+ */
 const getMe = async (id: string) => {
-  const result = await prisma.user.findFirst({ where: { id, is_deleted: false }, select: CUSTOMER_FIELDS });
-  if (!result) throw notFound("Customer");
+  const user = await prisma.user.findFirst({ where: { id, is_deleted: false }, select: CUSTOMER_FIELDS });
+  if (!user) throw notFound("Customer");
+
+  const { is_verified_number, ...profile } = user;
+  const result = { ...profile, phone_verified: !!user.phone_number && is_verified_number };
   return result;
 };
 
@@ -189,7 +370,10 @@ const ownOrdersWhere = async (customerId: string): Promise<Prisma.OrderWhereInpu
   const me = await getMe(customerId);
   return {
     is_deleted: false,
-    OR: [{ user_id: customerId }, { customer_phone: { in: phoneVariants(me.phone_number) } }],
+    OR: [
+      { user_id: customerId },
+      ...(me.phone_number ? [{ customer_phone: { in: phoneVariants(me.phone_number) } }] : []),
+    ],
   };
 };
 
@@ -218,6 +402,11 @@ const getMyOrder = async (customerId: string, orderId: string) => {
 export const CustomerService = {
   sendOtp,
   verifyOtp,
+  socialLogin,
+  linkSocial,
+  unlinkSocial,
+  sendPhoneOtp,
+  verifyPhone,
   refresh,
   logout,
   getMe,

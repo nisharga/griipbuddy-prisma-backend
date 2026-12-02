@@ -17,7 +17,8 @@ model User {
   id                 String     @id @default(cuid())
   full_name          String
   /// Login id. Freed on soft delete (suffixed) so the number can be reused.
-  phone_number       String     @unique
+  /// Empty for customers who signed up with Google / Facebook until they verify a phone.
+  phone_number       String?    @unique
   email              String?
   password           String
   /// Role name, e.g. "SUPER_ADMIN"; "USER" for shoppers.
@@ -47,6 +48,8 @@ model User {
   order_logs           OrderLog[]
   order_notes          OrderNote[]
   stock_adjustments    StockAdjustment[]
+
+  social_accounts SocialAccount[]
 
   purchases_created  Purchase[] @relation("PurchaseCreatedBy")
   purchases_received Purchase[] @relation("PurchaseReceivedBy")
@@ -88,4 +91,22 @@ model OtpCode {
 
   @@index([phone, purpose, createdAt])
   @@map("otp_codes")
+}
+
+/// A Google / Facebook account a customer logs in with. One user can have several.
+model SocialAccount {
+  id               String   @id @default(cuid())
+  user_id          String
+  /// "google" or "facebook"
+  provider         String
+  /// The user's id at Google / Facebook (never changes, unlike the email).
+  provider_user_id String
+  email            String?
+  createdAt        DateTime @default(now())
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([provider, provider_user_id])
+  @@index([user_id])
+  @@map("social_accounts")
 }

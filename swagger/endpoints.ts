@@ -17,7 +17,10 @@ export type EndpointDoc = {
 /** One group per module, in this order. */
 export const TAGS: { name: string; description: string }[] = [
   { name: "user", description: "Staff: login, logout, passwords, staff accounts" },
-  { name: "customer", description: "Storefront customers: phone + OTP login, profile, own orders" },
+  {
+    name: "customer",
+    description: "Storefront customers: phone + OTP or Google / Facebook login, profile, own orders",
+  },
   { name: "roles", description: "Staff roles" },
   { name: "permissions", description: "Permissions of a staff member or role" },
   { name: "upload", description: "File uploads → short paths (`uploads/<id>.jpg`)" },
@@ -86,6 +89,26 @@ export const ENDPOINTS: Record<string, EndpointDoc> = {
     summary: "Log in with the code",
     description:
       "Creates the account on first login and links earlier orders with this phone. 5 wrong tries cancel the code.",
+  },
+  "POST /customer/social-login": {
+    summary: "Log in with Google or Facebook",
+    description:
+      "Send `provider` (google / facebook) and `token`: the Google ID token (`credential` from the Google button) or the Facebook access token (from the Facebook SDK). The first login creates the account without a phone: `user.phone_verified` is false until /customer/phone/verify. `is_new_user` is true on the first login.",
+  },
+  "POST /customer/phone/send-otp": {
+    summary: "Send a code to add / change my phone",
+    description:
+      "409 if the number belongs to another account (log in with it and link Google / Facebook there).",
+  },
+  "POST /customer/phone/verify": {
+    summary: "Verify the code and save my phone",
+    description:
+      "Returns new tokens (they carry the phone number) and the profile with phone_verified: true.",
+  },
+  "POST /customer/social/link": { summary: "Link Google / Facebook to my account" },
+  "DELETE /customer/social/:provider": {
+    summary: "Remove a Google / Facebook login",
+    description: "Refused when it is the only way left to log in (add a verified phone first).",
   },
   "POST /customer/refresh-token": { summary: "New tokens from a refresh token" },
   "POST /customer/logout": { summary: "Log out on every device" },

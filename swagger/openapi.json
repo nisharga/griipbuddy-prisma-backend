@@ -22,7 +22,7 @@
     },
     {
       "name": "customer",
-      "description": "Storefront customers: phone + OTP login, profile, own orders"
+      "description": "Storefront customers: phone + OTP or Google / Facebook login, profile, own orders"
     },
     {
       "name": "roles",
@@ -873,6 +873,52 @@
         }
       }
     },
+    "/customer/social-login": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Log in with Google or Facebook",
+        "description": "🌐 Public.\n\nSend `provider` (google / facebook) and `token`: the Google ID token (`credential` from the Google button) or the Facebook access token (from the Facebook SDK). The first login creates the account without a phone: `user.phone_verified` is false until /customer/phone/verify. `is_new_user` is true on the first login.",
+        "parameters": [],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "2XX": {
+            "$ref": "#/components/responses/Success"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "google",
+                      "facebook"
+                    ]
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "provider",
+                  "token"
+                ],
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
     "/customer/refresh-token": {
       "post": {
         "tags": [
@@ -1028,6 +1074,211 @@
             }
           }
         }
+      }
+    },
+    "/customer/phone/send-otp": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Send a code to add / change my phone",
+        "description": "🔒 Logged-in **customer** (phone + OTP login).\n\n409 if the number belongs to another account (log in with it and link Google / Facebook there).",
+        "parameters": [],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "2XX": {
+            "$ref": "#/components/responses/Success"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "phone_number": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "phone_number"
+                ],
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/customer/phone/verify": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Verify the code and save my phone",
+        "description": "🔒 Logged-in **customer** (phone + OTP login).\n\nReturns new tokens (they carry the phone number) and the profile with phone_verified: true.",
+        "parameters": [],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "2XX": {
+            "$ref": "#/components/responses/Success"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "phone_number": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "otp": {
+                    "type": "string",
+                    "pattern": "^\\d{4,8}$"
+                  }
+                },
+                "required": [
+                  "phone_number",
+                  "otp"
+                ],
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/customer/social/link": {
+      "post": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Link Google / Facebook to my account",
+        "description": "🔒 Logged-in **customer** (phone + OTP login).",
+        "parameters": [],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "2XX": {
+            "$ref": "#/components/responses/Success"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "enum": [
+                      "google",
+                      "facebook"
+                    ]
+                  },
+                  "token": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "provider",
+                  "token"
+                ],
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    },
+    "/customer/social/{provider}": {
+      "delete": {
+        "tags": [
+          "customer"
+        ],
+        "summary": "Remove a Google / Facebook login",
+        "description": "🔒 Logged-in **customer** (phone + OTP login).\n\nRefused when it is the only way left to log in (add a verified phone first).",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "google",
+                "facebook"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "2XX": {
+            "$ref": "#/components/responses/Success"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ]
       }
     },
     "/customer/orders": {

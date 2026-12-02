@@ -70,6 +70,12 @@ const schema = z.object({
   // Limit the fixed code to these numbers (comma-separated). Empty = every number.
   OTP_STATIC_PHONES: csv,
 
+  // Social login (empty = that button is off). Google: one or more OAuth client IDs
+  // (web, Android, iOS), comma-separated. Facebook: the app's ID and secret.
+  GOOGLE_CLIENT_IDS: csv,
+  FACEBOOK_APP_ID: optional,
+  FACEBOOK_APP_SECRET: optional,
+
   SMS_PROVIDER: z.enum(["alpha", "bulksmsbd"]).default("alpha"),
   SMS_API_KEY: optional,
   SMS_SENDER_ID: optional,
@@ -167,6 +173,13 @@ export const env = {
       : undefined,
   sms: smsConfig(e),
   otp: { staticCode: e.OTP_STATIC_CODE, staticPhones: e.OTP_STATIC_PHONES },
+  social: {
+    google: e.GOOGLE_CLIENT_IDS.length ? { clientIds: e.GOOGLE_CLIENT_IDS } : undefined,
+    facebook:
+      e.FACEBOOK_APP_ID && e.FACEBOOK_APP_SECRET
+        ? { appId: e.FACEBOOK_APP_ID, appSecret: e.FACEBOOK_APP_SECRET }
+        : undefined,
+  },
   smtp:
     e.SMTP_HOST && e.SMTP_USER
       ? {

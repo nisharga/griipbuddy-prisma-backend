@@ -230,7 +230,11 @@ const deleteUser = async (id: string, actorId: string): Promise<void> => {
 
   await prisma.user.update({
     where: { id },
-    data: { is_deleted: true, status: "DELETED", phone_number: `${user.phone_number}#deleted-${Date.now()}` },
+    data: {
+      is_deleted: true,
+      status: "DELETED",
+      phone_number: user.phone_number ? `${user.phone_number}#deleted-${Date.now()}` : null,
+    },
   });
 };
 

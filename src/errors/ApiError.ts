@@ -24,4 +24,4 @@ export const unauthorized = (message = "Authentication required. Please log in."
 export const forbidden = (message = "You do not have permission to perform this action.") =>
   new ApiError(httpStatus.FORBIDDEN, message);
 export const notFound = (what: string) => new ApiError(httpStatus.NOT_FOUND, `${what} not found.`);
-export const conflict = (message: string) => new ApiError(httpStatus.CONFLICT, message);
+export const conflict = (message: string, path?: string) => new ApiError(httpStatus.CONFLICT, message, path);

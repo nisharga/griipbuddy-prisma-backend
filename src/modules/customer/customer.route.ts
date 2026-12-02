@@ -5,7 +5,7 @@ import validateRequest from "@/middlewares/validateRequest";
 import { CustomerController } from "./customer.controller";
 import { CustomerValidation } from "./customer.validation";
 
-// /customer — storefront customers (phone + OTP login)
+// /customer — storefront customers (phone + OTP, Google or Facebook login)
 const router = express.Router();
 
 // login (public)
@@ -22,6 +22,12 @@ router.post(
   CustomerController.verifyOtp
 );
 router.post(
+  "/social-login",
+  authLimiter,
+  validateRequest(CustomerValidation.socialLoginSchema),
+  CustomerController.socialLogin
+);
+router.post(
   "/refresh-token",
   validateRequest(CustomerValidation.refreshSchema),
   CustomerController.refreshToken
@@ -36,6 +42,37 @@ router.patch(
   validateRequest(CustomerValidation.updateMeSchema),
   CustomerController.updateMe
 );
+
+// add / change the phone (needed after a Google / Facebook sign-up)
+router.post(
+  "/phone/send-otp",
+  customer,
+  otpLimiter,
+  validateRequest(CustomerValidation.sendOtpSchema),
+  CustomerController.sendPhoneOtp
+);
+router.post(
+  "/phone/verify",
+  customer,
+  authLimiter,
+  validateRequest(CustomerValidation.verifyPhoneSchema),
+  CustomerController.verifyPhone
+);
+
+// Google / Facebook logins on my account
+router.post(
+  "/social/link",
+  customer,
+  validateRequest(CustomerValidation.socialLoginSchema),
+  CustomerController.linkSocial
+);
+router.delete(
+  "/social/:provider",
+  customer,
+  validateRequest(CustomerValidation.unlinkSocialSchema),
+  CustomerController.unlinkSocial
+);
+
 router.get("/orders", customer, CustomerController.getMyOrders);
 router.get("/orders/:id", customer, CustomerController.getMyOrder);
 

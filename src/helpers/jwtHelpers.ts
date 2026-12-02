@@ -7,10 +7,10 @@ import { unauthorized } from "@/errors/ApiError";
  * Logout or a password change raises the version in the database, so every token
  * issued before that stops working — on every device.
  */
-export type TokenPayload = { id: string; role: string; phone_number: string; tv: number };
+export type TokenPayload = { id: string; role: string; phone_number: string | null; tv: number };
 
 /** The user fields a token is made from. */
-type TokenUser = { id: string; role: string; phone_number: string; token_version: number };
+type TokenUser = { id: string; role: string; phone_number: string | null; token_version: number };
 
 const sign = (payload: TokenPayload, secret: string, expiresIn: string) =>
   jwt.sign(payload, secret, { expiresIn: expiresIn as SignOptions["expiresIn"] });
@@ -32,7 +32,7 @@ const verify = (token: string, secret: string): TokenPayload => {
   try {
     const p = jwt.verify(token, secret) as Partial<TokenPayload>;
     // Tokens made before token_version existed count as version 0.
-    return { id: p.id!, role: p.role!, phone_number: p.phone_number!, tv: p.tv ?? 0 };
+    return { id: p.id!, role: p.role!, phone_number: p.phone_number ?? null, tv: p.tv ?? 0 };
   } catch (err) {
     throw unauthorized(
       (err as Error).name === "TokenExpiredError"

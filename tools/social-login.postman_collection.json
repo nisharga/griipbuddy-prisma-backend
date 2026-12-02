@@ -1,0 +1,164 @@
+{
+  "info": {
+    "name": "Social login (customer)",
+    "description": "Google / Facebook login for customers.\n\n1. Get a token from http://localhost:5500/social-login-test.html (Copy token).\n2. Paste it into the collection variable `social_token` (Google: provider = google, Facebook: provider = facebook).\n3. Run the requests from top to bottom. The login saves `access_token` and `dev_otp` for the next requests.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:5007/api/v1" },
+    { "key": "provider", "value": "google" },
+    { "key": "social_token", "value": "PASTE_THE_TOKEN_HERE" },
+    { "key": "phone_number", "value": "01712345678" },
+    { "key": "access_token", "value": "" },
+    { "key": "refresh_token", "value": "" },
+    { "key": "dev_otp", "value": "" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{access_token}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "1. Social login",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "if (body.data) {",
+              "  pm.collectionVariables.set('access_token', body.data.access_token);",
+              "  pm.collectionVariables.set('refresh_token', body.data.refresh_token);",
+              "  console.log('is_new_user:', body.data.is_new_user, '| phone_verified:', body.data.user.phone_verified);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/customer/social-login",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"provider\": \"{{provider}}\",\n  \"token\": \"{{social_token}}\"\n}"
+        },
+        "description": "First time: is_new_user = true, user.phone_verified = false. Send again: is_new_user = false, same user.id."
+      }
+    },
+    {
+      "name": "2. My profile",
+      "request": {
+        "method": "GET",
+        "url": "{{base_url}}/customer/me",
+        "description": "Shows phone_verified and social_accounts."
+      }
+    },
+    {
+      "name": "3. Send phone code",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "if (body.data && body.data.dev_otp) pm.collectionVariables.set('dev_otp', body.data.dev_otp);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/customer/phone/send-otp",
+        "body": { "mode": "raw", "raw": "{\n  \"phone_number\": \"{{phone_number}}\"\n}" },
+        "description": "dev_otp is in the response outside production (saved automatically). 409 = the number belongs to another account. 429 = wait 60 seconds."
+      }
+    },
+    {
+      "name": "4. Verify phone",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "pm.test('200 OK', () => pm.response.to.have.status(200));",
+              "if (body.data) {",
+              "  pm.collectionVariables.set('access_token', body.data.access_token);",
+              "  pm.collectionVariables.set('refresh_token', body.data.refresh_token);",
+              "}"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/customer/phone/verify",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"phone_number\": \"{{phone_number}}\",\n  \"otp\": \"{{dev_otp}}\"\n}"
+        },
+        "description": "Saves the phone (phone_verified = true) and returns new tokens (saved automatically)."
+      }
+    },
+    {
+      "name": "5. Link another login (Google / Facebook)",
+      "request": {
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/customer/social/link",
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"provider\": \"facebook\",\n  \"token\": \"PASTE_THE_OTHER_TOKEN_HERE\"\n}"
+        },
+        "description": "Get a token for the OTHER provider from the test page and paste it here."
+      }
+    },
+    {
+      "name": "6. Remove a login",
+      "request": {
+        "method": "DELETE",
+        "url": "{{base_url}}/customer/social/google",
+        "description": "400 when it's the only way left to log in (verify a phone or link another login first)."
+      }
+    },
+    {
+      "name": "7. Refresh token",
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const body = pm.response.json();",
+              "if (body.data) pm.collectionVariables.set('access_token', body.data.access_token);"
+            ]
+          }
+        }
+      ],
+      "request": {
+        "auth": { "type": "noauth" },
+        "method": "POST",
+        "header": [{ "key": "Content-Type", "value": "application/json" }],
+        "url": "{{base_url}}/customer/refresh-token",
+        "body": { "mode": "raw", "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}" }
+      }
+    },
+    {
+      "name": "8. Logout (all devices)",
+      "request": {
+        "method": "POST",
+        "url": "{{base_url}}/customer/logout",
+        "description": "After this, the saved tokens stop working (401)."
+      }
+    }
+  ]
+}

@@ -16,6 +16,30 @@ const verifyOtp = catchAsync(async (req: Request, res: Response) => {
   ok(res, "Logged in successfully.", await CustomerService.verifyOtp(req.body.phone_number, req.body.otp));
 });
 
+const socialLogin = catchAsync(async (req: Request, res: Response) => {
+  ok(res, "Logged in successfully.", await CustomerService.socialLogin(req.body.provider, req.body.token));
+});
+
+const linkSocial = catchAsync(async (req: Request, res: Response) => {
+  const result = await CustomerService.linkSocial(req.user!.id, req.body.provider, req.body.token);
+  ok(res, "Login linked to your account.", result);
+});
+
+const unlinkSocial = catchAsync(async (req: Request, res: Response) => {
+  const provider = req.params.provider as "google" | "facebook";
+  ok(res, "Login removed from your account.", await CustomerService.unlinkSocial(req.user!.id, provider));
+});
+
+const sendPhoneOtp = catchAsync(async (req: Request, res: Response) => {
+  const result = await CustomerService.sendPhoneOtp(req.user!.id, req.body.phone_number);
+  ok(res, "Code sent. Please check your SMS.", result);
+});
+
+const verifyPhone = catchAsync(async (req: Request, res: Response) => {
+  const result = await CustomerService.verifyPhone(req.user!.id, req.body.phone_number, req.body.otp);
+  ok(res, "Phone number verified.", result);
+});
+
 const refreshToken = catchAsync(async (req: Request, res: Response) => {
   ok(res, "Token refreshed.", await CustomerService.refresh(req.body.refresh_token));
 });
@@ -56,6 +80,11 @@ export const CustomerController = {
   logout,
   sendOtp,
   verifyOtp,
+  socialLogin,
+  linkSocial,
+  unlinkSocial,
+  sendPhoneOtp,
+  verifyPhone,
   refreshToken,
   getMe,
   updateMe,

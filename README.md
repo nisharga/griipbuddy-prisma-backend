@@ -382,6 +382,82 @@ summary in `swagger/endpoints.ts` if you like). Before committing: `npm run lint
 4. Add the permissions (backend + admin `PermissionEnum`)
 5. `npm run docs` → test at `/docs` (or Postman)
 
+## Google and Facebook login (customers)
+
+Customers can log in with a phone + SMS code **or** with Google / Facebook. Every way gives the same
+`access_token` / `refresh_token`, so the rest of the API doesn't care how they logged in.
+
+```
+Frontend                                   Backend (/api/v1/customer)
+────────                                   ──────────────────────────
+"Sign in with Google" button ─ token ─►    POST /social-login { provider: "google", token }
+"Continue with Facebook"     ─ token ─►    POST /social-login { provider: "facebook", token }
+                                             1. asks Google / Facebook: is this token real, and made for OUR app?
+                                             2. finds the account (or creates it on the first login)
+                                           ◄─ { access_token, refresh_token, user, is_new_user }
+```
+
+Google and Facebook don't share a phone number, so a social sign-up starts with
+`user.phone_verified: false`. The site should then ask for a phone (important on a matrimonial site, against
+fake profiles):
+
+| Endpoint (logged in)             | What it does                                                         |
+| -------------------------------- | -------------------------------------------------------------------- |
+| `POST /customer/phone/send-otp`  | `{ phone_number }` → SMS code. 409 if another account has the number |
+| `POST /customer/phone/verify`    | `{ phone_number, otp }` → phone saved, `phone_verified: true`        |
+| `POST /customer/social/link`     | `{ provider, token }` → also log in with Google / Facebook           |
+| `DELETE /customer/social/google` | Remove a login (refused if it's the last way to log in)              |
+| `GET /customer/me`               | Profile, with `phone_verified` and `social_accounts`                 |
+
+After verifying, the phone + OTP login opens the same account.
+
+**Accounts are never joined by email.** A Google login only opens the account already linked to that Google
+user. Otherwise someone could type your email into their profile and get your Google login into their account.
+To use both phone and Google on one account: log in with one, then link the other.
+
+### Setup
+
+1. **Google:** [Google Cloud Console](https://console.cloud.google.com/apis/credentials) → Create credentials →
+   **OAuth client ID** → Web application. Add your site to _Authorized JavaScript origins_
+   (`http://localhost:3000` and the live domain). Copy the client ID into `GOOGLE_CLIENT_IDS`.
+2. **Facebook:** [developers.facebook.com](https://developers.facebook.com/apps) → Create app → add
+   **Facebook Login** → App settings → Basic: copy **App ID** and **App secret** into `FACEBOOK_APP_ID` /
+   `FACEBOOK_APP_SECRET`. Add your domain under _App domains_, and switch the app to **Live** before launch.
+3. Restart the backend. A provider with empty settings answers "… login is not available right now."
+
+### Frontend (Next.js)
+
+Google (`npm i @react-oauth/google`, wrap the app in `<GoogleOAuthProvider clientId="…">`):
+
+```tsx
+<GoogleLogin
+  onSuccess={async ({ credential }) => {
+    const res = await api.post("/customer/social-login", { provider: "google", token: credential });
+    saveTokens(res.data.data); // same as after the phone login
+    if (!res.data.data.user.phone_verified) router.push("/verify-phone");
+  }}
+/>
+```
+
+Facebook (load the [Facebook JS SDK](https://developers.facebook.com/docs/facebook-login/web)):
+
+```ts
+FB.login(
+  async ({ authResponse }) => {
+    if (!authResponse) return; // cancelled
+    const res = await api.post("/customer/social-login", {
+      provider: "facebook",
+      token: authResponse.accessToken,
+    });
+    saveTokens(res.data.data);
+  },
+  { scope: "public_profile,email" }
+);
+```
+
+The code lives in `src/modules/customer/`: routes and validation as usual, the login logic in
+`customer.service.ts`, and the token checks with Google / Facebook in `social.helper.ts`.
+
 ## Search, sort and pagination
 
 Every list endpoint takes the same query string:

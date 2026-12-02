@@ -1,0 +1,189 @@
+<!doctype html>
+<!--
+  Social login test page (development only).
+  Gets a real Google / Facebook token and sends it to the backend, so you can test
+  POST /api/v1/customer/social-login without the storefront.
+
+  Run:   python3 -m http.server 5500 -d tools
+  Open:  http://localhost:5500/social-login-test.html
+
+  Google Cloud Console → your OAuth client → Authorized JavaScript origins: add http://localhost:5500
+  Backend .env → CORS_ORIGINS: add http://localhost:5500 (only needed for "Send to backend")
+-->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Social login test</title>
+    <style>
+      body {
+        font:
+          15px/1.5 system-ui,
+          sans-serif;
+        max-width: 760px;
+        margin: 24px auto;
+        padding: 0 16px;
+        color: #222;
+      }
+      h1 {
+        font-size: 20px;
+      }
+      section {
+        border: 1px solid #ddd;
+        border-radius: 8px;
+        padding: 16px;
+        margin: 16px 0;
+      }
+      label {
+        display: block;
+        font-weight: 600;
+        margin: 8px 0 4px;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        padding: 8px;
+        font: inherit;
+      }
+      button {
+        padding: 8px 14px;
+        font: inherit;
+        cursor: pointer;
+        margin: 8px 8px 0 0;
+      }
+      textarea {
+        width: 100%;
+        box-sizing: border-box;
+        height: 110px;
+        font: 12px monospace;
+      }
+      pre {
+        background: #f5f5f5;
+        padding: 12px;
+        overflow: auto;
+        font-size: 12px;
+        max-height: 360px;
+      }
+      .hint {
+        color: #666;
+        font-size: 13px;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>Social login test</h1>
+
+    <section>
+      <label for="api">Backend URL</label>
+      <input id="api" value="http://localhost:5007/api/v1" />
+    </section>
+
+    <section>
+      <h2>Google</h2>
+      <label for="googleId">Google client ID (same as GOOGLE_CLIENT_IDS)</label>
+      <input id="googleId" placeholder="xxxx.apps.googleusercontent.com" />
+      <button id="googleLoad">Show Google button</button>
+      <div id="googleButton" style="margin-top: 12px"></div>
+    </section>
+
+    <section>
+      <h2>Facebook</h2>
+      <label for="fbId">Facebook App ID (same as FACEBOOK_APP_ID)</label>
+      <input id="fbId" placeholder="1234567890" />
+      <button id="fbLogin">Continue with Facebook</button>
+    </section>
+
+    <section>
+      <h2>Token</h2>
+      <p class="hint">Copy it into Postman, or send it to the backend from here.</p>
+      <label for="provider">Provider</label>
+      <input id="provider" readonly />
+      <label for="token">Token</label>
+      <textarea id="token" readonly></textarea>
+      <button id="copy">Copy token</button>
+      <button id="send">Send to backend → /customer/social-login</button>
+      <pre id="result">(response appears here)</pre>
+    </section>
+
+    <script>
+      const $ = (id) => document.getElementById(id);
+
+      // Remember the ids between visits.
+      for (const id of ["googleId", "fbId", "api"]) {
+        try {
+          const saved = localStorage.getItem(`social-test:${id}`);
+          if (saved) $(id).value = saved;
+          $(id).addEventListener("change", () =>
+            localStorage.setItem(`social-test:${id}`, $(id).value.trim())
+          );
+        } catch {}
+      }
+
+      const showToken = (provider, token) => {
+        $("provider").value = provider;
+        $("token").value = token;
+        $("result").textContent = "Got a token. Copy it, or click “Send to backend”.";
+      };
+
+      const loadScript = (src) =>
+        new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = src;
+          script.onload = resolve;
+          script.onerror = () => reject(new Error(`Couldn't load ${src}`));
+          document.head.appendChild(script);
+        });
+
+      // Google: the button gives an ID token ("credential") — that's what the backend expects.
+      $("googleLoad").onclick = async () => {
+        const clientId = $("googleId").value.trim();
+        if (!clientId) return alert("Enter the Google client ID first.");
+        localStorage.setItem("social-test:googleId", clientId);
+        if (!window.google?.accounts) await loadScript("https://accounts.google.com/gsi/client");
+        google.accounts.id.initialize({
+          client_id: clientId,
+          callback: ({ credential }) => showToken("google", credential),
+        });
+        google.accounts.id.renderButton($("googleButton"), { theme: "outline", size: "large" });
+      };
+
+      // Facebook: FB.login gives an access token.
+      $("fbLogin").onclick = async () => {
+        const appId = $("fbId").value.trim();
+        if (!appId) return alert("Enter the Facebook App ID first.");
+        localStorage.setItem("social-test:fbId", appId);
+        if (!window.FB) {
+          await loadScript("https://connect.facebook.net/en_US/sdk.js");
+          FB.init({ appId, version: "v23.0" });
+        }
+        FB.login(
+          (response) => {
+            if (response.authResponse) showToken("facebook", response.authResponse.accessToken);
+            else $("result").textContent = "Facebook login was cancelled.";
+          },
+          { scope: "public_profile,email" }
+        );
+      };
+
+      $("copy").onclick = () => navigator.clipboard.writeText($("token").value);
+
+      $("send").onclick = async () => {
+        const provider = $("provider").value;
+        const token = $("token").value;
+        if (!token) return alert("Get a token first.");
+        try {
+          const response = await fetch(`${$("api").value.trim()}/customer/social-login`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ provider, token }),
+          });
+          $("result").textContent = `${response.status}\n${JSON.stringify(await response.json(), null, 2)}`;
+        } catch (error) {
+          $("result").textContent =
+            `Request failed: ${error.message}\n\nIs the backend running, and is http://localhost:5500 in CORS_ORIGINS? ` +
+            "(Or just copy the token into Postman.)";
+        }
+      };
+    </script>
+  </body>
+</html>
