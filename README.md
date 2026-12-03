@@ -3,21 +3,97 @@
 E-commerce API for the GriipBuddy **storefront** and **admin panel** (the `jemon-achi` Next.js app).
 Express · TypeScript · Prisma · PostgreSQL · optional Redis (rate limits + BullMQ jobs).
 
-## Run locally
+## How to start
+
+You need **Node.js 20+** (22 recommended), **Docker Desktop** (for the database) and **Git**.
+
+### 1. Clone
 
 ```bash
-docker compose -f docker-compose.dev.yml up -d   # PostgreSQL (+ test database)
-cp .env.example .env                             # then set JWT_ACCESS_SECRET / JWT_REFRESH_SECRET
-npm install                                      # also runs `prisma generate`
-npm run db:deploy                                # apply migrations
-npm run db:seed                                  # roles, super admin, sample catalog + stock
-npm run dev                                      # http://localhost:5007
+git clone https://github.com/nisharga/griipbuddy-prisma-backend.git my-project-api
+cd my-project-api
 ```
 
-Login: **01700000000 / Admin@12345** (change with `SEED_ADMIN_*` before seeding).
-Redis is optional: set `REDIS_URL` to use it, or `docker compose -f docker-compose.dev.yml --profile redis up -d`.
+Starting a **new project** from this starter? Give it its own Git history and repository:
 
-Point the frontends at it (`.env.local` in each):
+```bash
+rm -rf .git && git init                      # forget the starter's history
+git add . && git commit -m "chore: start from starter"
+git remote add origin https://github.com/<you>/<new-repo>.git
+git push -u origin main
+```
+
+Then change `"name"` in `package.json` and `SMTP_FROM_NAME` in `.env` to your project's name.
+
+### 2. Install packages
+
+```bash
+npm ci        # installs the exact versions from package-lock.json (also runs `prisma generate`)
+```
+
+Use `npm ci` on a fresh clone and on servers; it never changes `package-lock.json`. (`npm install <pkg>` is
+for adding a new package.)
+
+### 3. Environment variables (`.env`)
+
+```bash
+cp .env.example .env
+```
+
+Open `.env`. For local development only **two values are required**: the JWT secrets. Generate each one:
+
+```bash
+openssl rand -hex 32        # run twice: one for JWT_ACCESS_SECRET, one for JWT_REFRESH_SECRET
+```
+
+Everything else already works locally (database, port 5007) or is optional and switches itself off when empty:
+
+| Group                   | Variables                                                     | Needed for                                                   |
+| ----------------------- | ------------------------------------------------------------- | ------------------------------------------------------------ |
+| **Required**            | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` (32+ characters)    | Login. The server won't start without them                   |
+| Database                | `DATABASE_URL`                                                | Already matches the local Docker database                    |
+| Frontends               | `CORS_ORIGINS`                                                | The admin / storefront URLs allowed to call the API          |
+| File uploads            | `CLOUDINARY_*` **or** `AWS_*`                                 | Empty = files saved in `uploads/` on this machine            |
+| SMS (OTP login)         | `SMS_PROVIDER`, `SMS_API_KEY`                                 | Empty = codes only in the logs / `dev_otp` (dev)             |
+| Testing without SMS     | `OTP_STATIC_CODE`, `OTP_STATIC_PHONES`                        | A fixed login code. Never in production                      |
+| Google / Facebook login | `GOOGLE_CLIENT_IDS`, `FACEBOOK_APP_ID`, `FACEBOOK_APP_SECRET` | Empty = those buttons answer "not available"                 |
+| Email                   | `SMTP_*`                                                      | Low-stock and admin emails                                   |
+| Error tracking          | `SENTRY_DSN`                                                  | Crash reports (see [Error tracking](#error-tracking-sentry)) |
+| Background jobs         | `REDIS_URL`                                                   | Empty = jobs run straight away, without retries              |
+
+Every variable is explained in `.env.example`. A wrong value stops the server at startup with a clear
+message, e.g. `JWT_ACCESS_SECRET: must be at least 32 characters`.
+
+### 4. Database
+
+```bash
+docker compose -f docker-compose.dev.yml up -d   # PostgreSQL (+ the test database) in Docker
+npm run db:deploy                                # create the tables (apply migrations)
+npm run db:seed                                  # roles, super admin, sample catalog + stock
+```
+
+Admin login after seeding: **01700000000 / Admin@12345** (change `SEED_ADMIN_*` before seeding).
+Redis is optional: `docker compose -f docker-compose.dev.yml --profile redis up -d`.
+
+### 5. Run
+
+```bash
+npm run dev        # http://localhost:5007, restarts on every save
+```
+
+Check it in the browser:
+
+| Open                                | You should see                                     |
+| ----------------------------------- | -------------------------------------------------- |
+| http://localhost:5007               | `{"success":true,"message":"… API is running."}`   |
+| http://localhost:5007/api/v1/health | `"db":"up"`: the API and the database work         |
+| http://localhost:5007/docs          | Swagger: every endpoint, try them from the browser |
+
+Before committing: `npm run lint && npm run type-check && npm test`.
+
+### 6. Connect the frontends
+
+Point each app at the API (`.env.local`):
 
 | App        | Variable                                                   |
 | ---------- | ---------------------------------------------------------- |
@@ -25,6 +101,23 @@ Point the frontends at it (`.env.local` in each):
 | Storefront | `NEXT_PUBLIC_API_BASE_URL=http://localhost:5007/api/v1`    |
 
 Both also need `localhost:5007` allowed under `images.remotePatterns` in `next.config.ts` for local uploads.
+
+## Updating packages
+
+```bash
+npm outdated                          # what's old: Current → Wanted (safe) → Latest (may break)
+npm update                            # take the "Wanted" versions (bug fixes, same major version)
+npx npm-check-updates -i              # pick major upgrades one by one (read each changelog first)
+npm audit                             # known security problems
+```
+
+After any update, run `npm run lint && npm run type-check && npm test` before committing, and commit
+`package.json` **and** `package-lock.json` together.
+
+Some packages are pinned to an exact version on purpose (no `^`): `prisma` / `@prisma/client` (must match each
+other), `express` 4, `zod`, `@sentry/node`, `google-auth-library`. `npm update` leaves them alone; upgrade
+them on their own, one at a time, e.g. `npm install express@4.22.4`. **Prisma 7** and **Express 5** are
+major upgrades with breaking changes: do them on a separate branch.
 
 ## Scripts
 
@@ -567,25 +660,97 @@ Empty `SENTRY_DSN` (and every test run) = off.
   - 09:00 — low-stock email to `ADMIN_ALERT_EMAILS`
   - 03:30 — delete audit logs older than `AUDIT_LOG_RETENTION_DAYS`
 
-## Deploy
+## Go live (deploy and get a live link)
 
-**Docker (recommended).** On the server:
+The live link is **your domain** pointing at a server that runs the Docker image. Example:
+`https://api.example.com`.
+
+### 1. A server and a domain
+
+- **Server:** any Linux VPS with Docker, e.g. DigitalOcean, Hetzner, Vultr, AWS Lightsail (1–2 GB RAM is
+  enough to start). Install Docker: `curl -fsSL https://get.docker.com | sh`.
+- **Domain:** at your domain provider (or Cloudflare), add a DNS record:
+  `A   api   →   <your server's IP>`. After a few minutes `api.example.com` reaches the server.
+
+### 2. Start the API on the server
 
 ```bash
-cp .env.example .env        # NODE_ENV=production, real secrets, POSTGRES_PASSWORD, CORS_ORIGINS, SERVER_BASE_URL
-docker compose up -d --build
-docker compose exec api npm run db:seed    # first time only: roles + super admin
+git clone https://github.com/<you>/<repo>.git api && cd api
+cp .env.example .env
 ```
 
-The container applies migrations on start (`RUN_MIGRATIONS=false` to disable), runs as a non-root
-user, exposes a health check at `/api/v1/health`, and shuts down gracefully on `SIGTERM`.
-Put nginx (or another TLS proxy) in front; `TRUST_PROXY=1` makes rate limits use the real client IP.
+In `.env` set at least:
 
-**CI/CD (GitHub Actions).**
+```env
+NODE_ENV=production
+SERVER_BASE_URL=https://api.example.com
+CORS_ORIGINS=https://example.com,https://admin.example.com   # your live frontends
+JWT_ACCESS_SECRET=<openssl rand -hex 32>
+JWT_REFRESH_SECRET=<openssl rand -hex 32>
+POSTGRES_PASSWORD=<a long random password>
+SMS_PROVIDER=alpha
+SMS_API_KEY=<your real key>
+# OTP_STATIC_CODE and SMS_BASE_URL must be empty in production
+```
 
-- `ci.yml` — every push/PR: lint, type-check, migrations from scratch, tests on Postgres, build, Docker build.
-- `deploy.yml` — push to `production`: build → push to GHCR → SSH to the server → pull + restart → health check.
-  Secrets: `SSH_HOST`, `SSH_USER`, `SSH_KEY`, `DEPLOY_PATH`.
+Then:
+
+```bash
+docker compose up -d --build                 # API + PostgreSQL + Redis
+docker compose exec api npm run db:seed      # first time only: roles + super admin
+```
+
+The container applies migrations on every start (`RUN_MIGRATIONS=false` to turn that off), runs as a non-root
+user and shuts down gracefully. **Change the super admin password** after the first login.
+
+### 3. HTTPS (the real live link)
+
+The API listens on port 5007. Put **Caddy** in front: it gets and renews the HTTPS certificate by itself.
+
+```bash
+sudo apt install -y caddy     # Ubuntu 24.04+ (older: caddyserver.com/docs/install)
+echo 'api.example.com {
+  reverse_proxy localhost:5007
+}' | sudo tee /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+```
+
+(nginx + certbot works too.) With one proxy in front, keep `TRUST_PROXY=1` so rate limits see real visitor IPs.
+
+### 4. Check the live site in the browser
+
+| Open                                    | Healthy                                                                                 | Problem                                                      |
+| --------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `https://api.example.com`               | `"… API is running."`                                                                   | Not loading: DNS, Caddy or the container (see below)         |
+| `https://api.example.com/api/v1/health` | `200` · `{"success":true,"message":"Server healthy","data":{"db":"up","redis":"up",…}}` | `503` · `"db":"down"`: the API runs but can't reach Postgres |
+| `https://api.example.com/docs`          | Off in production (404). Turn on with `API_DOCS=true` if you need it                    |                                                              |
+
+From a terminal: `curl https://api.example.com/api/v1/health`.
+
+If the link doesn't load, on the server:
+
+```bash
+docker compose ps                    # every service "Up (healthy)"?
+docker compose logs -f api           # the API's log (startup errors, e.g. a bad .env value)
+curl localhost:5007/api/v1/health    # works here but not from outside → DNS / Caddy / firewall
+```
+
+**Keep watching it:** add the health URL to a free uptime monitor (e.g. UptimeRobot, Better Stack). It checks
+every few minutes and emails you when the site is down. Sentry (`SENTRY_DSN`) emails you about crashes.
+
+### 5. Updating the live site
+
+```bash
+git pull && docker compose up -d --build     # rebuild and restart; migrations run on start
+```
+
+Or automatically with **GitHub Actions**:
+
+- `ci.yml`: every push / pull request runs lint, type check, migrations from scratch, tests, build and the
+  Docker build.
+- `deploy.yml`: a push to the `production` branch builds the image, pushes it to GHCR, connects to the server
+  over SSH, restarts, and checks `/api/v1/health`. Repository secrets: `SSH_HOST`, `SSH_USER`, `SSH_KEY`,
+  `DEPLOY_PATH`.
 
 ## Not built yet
 
